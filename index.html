@@ -283,6 +283,7 @@ window.__splashT0=Date.now();})();
 <script src="matter.min.js"></script>
 <script src="suika.js"></script>
 <script src="tetris.js"></script>
+<script src="rummy.js"></script>
 <script>
 "use strict";
 // ---------- helpers ----------
@@ -380,6 +381,11 @@ function addItem(obj) {
   const it = { ...obj, author: S.uid, createdAt: Date.now() };
   if (S.mode === "fb") { const ref = S.F.doc(S.F.collection(S.fb, "spaces", S.spaceId, "items")); return queue(() => S.F.setDoc(ref, it)); }
   S.items.push({ id: uidGen(), ...it }); localPersist(); refresh();
+}
+function addItemWithId(id, obj) {
+  const it = { ...obj, author: S.uid, createdAt: Date.now() };
+  if (S.mode === "fb") return queue(() => S.F.setDoc(S.F.doc(S.fb, "spaces", S.spaceId, "items", id), it));
+  S.items.push({ id, ...it }); localPersist(); refresh();
 }
 function updateItem(id, patch) {
   const cur = S.items.find(x => x.id === id); if (!cur) return;
@@ -622,6 +628,7 @@ const BLOCKS = {
   dday: { name: "디데이", ic: "📅" },
   suika: { name: "수박게임", ic: "🍉" },
   tetris: { name: "블록 쌓기", ic: "🧱" },
+  rummy: { name: "러미 타일", ic: "🀄" },
   pickfood: { name: "오늘 뭐 먹지", ic: "🍽️" },
   pickdate: { name: "랜덤 데이트", ic: "🎲" },
 };
@@ -656,6 +663,12 @@ function cardHTML(id) {
       const kind = id === "pickfood" ? "food" : "date";
       const last = S.items.filter(i => i.type === "pick" && i.kind === kind).sort((a, b) => b.createdAt - a.createdAt)[0], isT = last && last.date === today();
       return head() + (last ? `<div class="pickc"><span>${esc(last.emoji || "🎲")}</span><div><small>${isT ? (kind === "food" ? "오늘의 메뉴" : "오늘의 데이트") : "지난번 결정 · " + esc(last.date)}</small><b>${esc(last.text)}</b></div></div>` : `<div class="dash">${kind === "food" ? "고민될 땐 랜덤으로 정해요!" : "뭐 할지 모르겠을 땐 뽑아봐요!"}</div>`) + `<button class="pill pri" data-act="${kind === "food" ? "pickFood" : "pickDate"}">🎲 ${kind === "food" ? "메뉴 뽑기" : "데이트 뽑기"}</button>`;
+    }
+    case "rummy": {
+      const a = rummyActive(), ps = partnerIds(), mw = rummyWins(S.uid), pw = ps.length ? rummyWins(ps[0]) : 0;
+      const score = `<div class="two" style="margin-bottom:10px"><div class="skb ${mw > pw ? "win" : ""}"><small>${esc(myName())}</small><b>${mw}승</b></div><div class="skb ${pw > mw ? "win" : ""}"><small>${esc(partnerName())}</small><b>${pw}승</b></div></div>`;
+      if (a) { const mine = a.turn === S.uid; return head() + score + `<div class="pickc" style="${mine ? "box-shadow:inset 0 0 0 2px #ffb400" : ""}"><span>${mine ? "🔔" : "⏳"}</span><div><small>진행 중인 대결 · 내 손패 ${(a.hands[S.uid] || []).length}장 / 상대 ${(a.hands[a.players.find(x => x !== S.uid)] || []).length}장</small><b>${mine ? "내 차례예요!" : esc(partnerName()) + "님 차례예요"}</b></div></div><button class="pill pri" data-act="rummyGo">🀄 이어하기</button>`; }
+      return head() + score + `<button class="pill pri" data-act="rummyGo">🀄 ${ps.length ? esc(partnerName()) + "님에게 대결 신청" : "연습 상대와 하기"}</button>`;
     }
     case "tetris": {
       const me = gameBest("tetris", S.uid), ps = partnerIds(), you = ps.length ? gameBest("tetris", ps[0]) : 0, w = me === you ? "" : me > you ? "me" : "you";
@@ -730,6 +743,7 @@ function refresh(noNames) {
   const blocks = (st.blocks || []).filter(b => BLOCKS[b]);
   $("#home").innerHTML = blocks.length ? blocks.map(b => `<div class="card" role="button" tabindex="0" data-block="${b}">${cardHTML(b)}</div>`).join("") : `<div class="empty-home">오른쪽 위 ＋ 를 눌러<br>블록을 담아보세요</div>`;
   fixPatterns($("#home"));
+  try { rummySync(); } catch (e) { console.warn(e); }
   updateBell();
   if (sheetRender) sheetRender();
   if (pageRender) pageRender();
@@ -844,6 +858,53 @@ function spinPick(kind) {
   tick();
 }
 
+// ---------- 러미 타일 ----------
+let rummyHist = false, rummyCur = null, rummyTurnKey = null;
+function rummyGames() { return S.items.filter(i => i.type === "rummy" && (i.players || []).includes(S.uid)).sort((a, b) => b.createdAt - a.createdAt); }
+function rummyActive() { return rummyGames().find(g => g.status === "playing"); }
+function rummyWins(uid) { return rummyGames().filter(g => g.status === "done" && g.winner === uid).length; }
+function rummyNames() { const n = { [S.uid]: myName(), bot: "연습 상대" }; partnerIds().forEach(p => n[p] = nameOf(p)); return n; }
+function newRummy() {
+  if (!window.WooriRummy) return toast("게임을 불러오지 못했어요");
+  const p = partnerIds()[0]; if (!p) return newRummyBot();
+  const a = rummyActive(); if (a) return openRummy(a, false);
+  const id = "rm" + uidGen(), g = WooriRummy.logic.newGame([S.uid, p]);
+  addItemWithId(id, g);
+  toast(`${partnerName()}님에게 대결을 신청했어요 🀄`);
+  openRummy({ ...g, id, author: S.uid, createdAt: Date.now() }, false);
+}
+function newRummyBot() {
+  if (!window.WooriRummy) return toast("게임을 불러오지 못했어요");
+  const g = { ...WooriRummy.logic.newGame([S.uid, "bot"]), id: "bot" }; lsSet("wr_rm_bot", g); openRummy(g, true);
+}
+function openRummy(game, isBot) {
+  if (!WooriRummy.isOpen()) { try { history.pushState({ w: "game" }, ""); rummyHist = true; } catch { } }
+  rummyCur = { id: game.id, bot: isBot };
+  WooriRummy.open({
+    game, me: S.uid, names: rummyNames(),
+    save: g => {
+      if (isBot) {
+        lsSet("wr_rm_bot", g);
+        if (g.status === "done") { const w = lsGet("wr_rm_botwins", { me: 0, bot: 0 }); if (g.winner === S.uid) w.me++; else if (g.winner === "bot") w.bot++; lsSet("wr_rm_botwins", w); }
+        refresh(); return;
+      }
+      const patch = { ...g }; delete patch.id; delete patch.author; delete patch.createdAt;
+      updateItem(rummyCur.id, patch);
+    },
+    onRematch: () => { if (isBot) newRummyBot(); else { const a = rummyActive(); if (a && a.id !== game.id) openRummy(a, false); else newRummy(); } },
+    onClose: fromPop => { rummyCur = null; if (!fromPop && rummyHist) { rummyHist = false; skipPop++; try { history.back(); } catch { skipPop--; } } else rummyHist = false; },
+  });
+}
+function rummySync() {
+  const a = rummyActive();
+  if (window.WooriRummy && WooriRummy.isOpen() && rummyCur && !rummyCur.bot) {
+    const g = S.items.find(i => i.id === rummyCur.id); if (g) WooriRummy.update(g);
+  }
+  const k = a ? a.id + ":" + a.turnNo : null;
+  if (a && a.turn === S.uid && rummyTurnKey !== null && k !== rummyTurnKey && !(window.WooriRummy && WooriRummy.isOpen())) toast("🀄 러미 타일: 내 차례예요!");
+  if (rummyTurnKey === null || k !== rummyTurnKey) rummyTurnKey = k || "";
+}
+
 // ---------- 블록 쌓기 ----------
 let blocksHist = false;
 function gameBest(type, uid) { return S.items.filter(i => i.type === type && i.author === uid).reduce((m, i) => Math.max(m, +i.score || 0), 0); }
@@ -878,6 +939,7 @@ window.addEventListener("popstate", () => {
   if (skipPop > 0) { skipPop--; return; }
   if (window.WooriSuika && WooriSuika.isOpen()) { suikaHist = false; WooriSuika.close(true); return; }
   if (window.WooriBlocks && WooriBlocks.isOpen()) { blocksHist = false; WooriBlocks.close(true); return; }
+  if (window.WooriRummy && WooriRummy.isOpen()) { rummyHist = false; WooriRummy.close(true); return; }
   if ($("#sheet").classList.contains("on")) { sheetHist = false; realCloseSheet(); return; }
   if (pageStack.length) { pageHist = Math.max(0, pageHist - 1); pageStack.pop(); showPage(); }
 });
@@ -920,6 +982,7 @@ $("#hero").onclick = () => { openSettings(); openCouple(); };
 const ACTIONS = {
   suikaPlay: () => playSuika(),
   blocksPlay: () => playBlocks(),
+  rummyGo: () => { const a = rummyActive(); if (a) openRummy(a, false); else if (partnerIds().length) newRummy(); else newRummyBot(); },
   pickFood: () => openPick("food", true),
   pickDate: () => openPick("date", true),
   albumAdd: async () => { const f = await pickPhoto(); if (!f) return; toast("사진 올리는 중…"); const p = await processPhoto(f); if (p) { await addItem({ type: "album", photo: p, date: today() }); toast("사진을 올렸어요"); } },
@@ -946,6 +1009,30 @@ function openBlock(id) {
     let h = "";
     const onHome = (S.settings.blocks || []).includes(id);
     switch (id) {
+      case "rummy": {
+        const a = rummyActive(), ps = partnerIds(), done = rummyGames().filter(g => g.status === "done").slice(0, 10), bot = lsGet("wr_rm_bot", null), bw = lsGet("wr_rm_botwins", { me: 0, bot: 0 });
+        h = `<div class="card" style="background:var(--card-solid)">${cardHTML("rummy").replace(/<h3>.*?<\/h3>/, "")}</div>
+          ${a ? `<button class="danger" data-resign>이번 판 포기하기</button>` : ""}
+          <div class="sec">연습 상대(봇)와 하기 <small>${bw.me}승 ${bw.bot}패</small></div>
+          <div class="two"><button class="chip on" data-botnew style="padding:12px">새 연습 게임</button><button class="chip" data-botgo style="padding:12px" ${bot && bot.status === "playing" ? "" : "disabled style='opacity:.4;padding:12px'"}>연습 이어하기</button></div>
+          <div class="sec">규칙</div>
+          <div class="list">
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">손패 14장을 먼저 다 내려놓으면 승리!</b><small>숫자 1~13 네 가지 색 두 벌 + 조커 2장, 모두 106장</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">그룹: 같은 숫자, 서로 다른 색 3~4장</b><small>예) 빨강7 · 파랑7 · 검정7</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">런: 같은 색, 이어지는 숫자 3장 이상</b><small>예) 주황 4 · 5 · 6 · 7 (13 다음 1로는 못 이어요)</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">☺ 조커는 아무 타일이나 대신해요</b><small>남으면 30점 벌점</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">첫 등록은 내 타일로만 합계 30점 이상</b><small>등록한 뒤부터 바닥 세트를 나누고 합쳐서 다시 짤 수 있어요</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">낼 게 없으면 한 장 가져오고 차례가 넘어가요</b><small>타일을 눌러 고르고 → 세트의 ＋ 또는 '새 세트'를 눌러 옮겨요</small></div></div>
+          </div>
+          <div class="sec">지난 대결</div>
+          <div class="list">${done.map(g => `<div class="row" style="padding:10px 14px"><div class="th" style="width:40px;height:40px;font-size:20px">${g.winner === S.uid ? "🏆" : g.winner === "draw" ? "🤝" : "🥲"}</div><div class="tx"><b>${g.winner === "draw" ? "무승부" : esc(nameOf(g.winner)) + " 승리"}${g.resigned ? " (기권)" : ""}</b><small>${new Date(g.ended || g.createdAt).toLocaleDateString("ko-KR")}</small></div></div>`).join("") || `<div class="muted">아직 끝난 대결이 없어요</div>`}</div>`;
+        body.innerHTML = h + blockCtl(id);
+        body.querySelector("[data-act]").onclick = ACTIONS.rummyGo;
+        body.querySelector("[data-botnew]").onclick = () => newRummyBot();
+        const bg = body.querySelector("[data-botgo]"); if (bg && bot && bot.status === "playing") bg.onclick = () => openRummy(bot, true);
+        const rs = body.querySelector("[data-resign]"); if (rs) rs.onclick = function () { if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = "정말 포기할까요? 한 번 더 누르면 상대 승리"; return; } updateItem(a.id, { status: "done", winner: a.players.find(x => x !== S.uid), resigned: S.uid, ended: Date.now() }); toast("이번 판은 상대 승리로 끝났어요"); };
+        break;
+      }
       case "tetris": {
         const recs = S.items.filter(i => i.type === "tetris").sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
         h = `<div class="card" style="background:var(--card-solid)">${cardHTML("tetris").replace(/<h3>.*?<\/h3>/, "")}</div>
@@ -1192,14 +1279,15 @@ function openForm(type, editId, presetCat) {
 
 // ---------- bell / activity ----------
 function feedList() { return S.items.filter(i => !isMe(i) && i.type !== "habit" || (i.type === "habit" && !isMe(i))).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30); }
-function updateBell() { const seen = lsGet("wr_seen", 0); $("#bellDot").hidden = !(S.settings.feed !== false && feedList().some(i => i.createdAt > seen)); }
-const VERB = { tetris: "블록 쌓기 최고 기록을 세웠어요 🧱", pick: "랜덤으로 정했어요 🎲", pickopt: "랜덤 후보를 추가했어요", suika: "수박게임 최고 기록을 세웠어요 🍉", kdist: "데이트 지도에 다녀온 곳을 표시했어요", kphoto: "데이트 지도에 사진을 올렸어요", album: "사진을 올렸어요", budget: "데이트 비용을 기록했어요", diary: "일기를 썼어요", world: "다녀온 나라를 표시했어요", korea: "다녀온 지역을 표시했어요", habit: "오늘 체크를 했어요", free: "메모를 남겼어요", bucket: "버킷리스트를 추가했어요", food: "맛집을 기록했어요", culture: "문화생활을 기록했어요", event: "일정을 추가했어요", request: "기능을 요청했어요" };
+function updateBell() { const seen = lsGet("wr_seen", 0), ra = (typeof rummyActive === "function") && rummyActive(); $("#bellDot").hidden = !(S.settings.feed !== false && (feedList().some(i => i.createdAt > seen) || (ra && ra.turn === S.uid))); }
+const VERB = { rummy: "러미 타일 대결을 신청했어요 🀄", tetris: "블록 쌓기 최고 기록을 세웠어요 🧱", pick: "랜덤으로 정했어요 🎲", pickopt: "랜덤 후보를 추가했어요", suika: "수박게임 최고 기록을 세웠어요 🍉", kdist: "데이트 지도에 다녀온 곳을 표시했어요", kphoto: "데이트 지도에 사진을 올렸어요", album: "사진을 올렸어요", budget: "데이트 비용을 기록했어요", diary: "일기를 썼어요", world: "다녀온 나라를 표시했어요", korea: "다녀온 지역을 표시했어요", habit: "오늘 체크를 했어요", free: "메모를 남겼어요", bucket: "버킷리스트를 추가했어요", food: "맛집을 기록했어요", culture: "문화생활을 기록했어요", event: "일정을 추가했어요", request: "기능을 요청했어요" };
 $("#btnBell").onclick = () => {
   lsSet("wr_seen", Date.now());
   openSheet("알림", body => {
     if (S.settings.feed === false) { body.innerHTML = `<div class="dash">알림이 꺼져 있어요.<br>설정 › 알림에서 켤 수 있어요.</div>`; return; }
-    const l = feedList();
-    body.innerHTML = `<div class="list feed">${l.map(i => `<div class="row"><div class="th">${(BLOCKS[i.type] || (/^k/.test(i.type) ? BLOCKS.korea : BLOCKS.calendar)).ic}</div><div class="tx"><b>${esc(nameOf(i.author))}님이 ${VERB[i.type] || "기록을 남겼어요"}</b><small>${esc(i.title || i.text || "").slice(0, 40)} · ${new Date(i.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</small></div></div>`).join("") || `<div class="dash">${partnerIds().length ? "새 소식이 없어요" : "상대방이 기록을 남기면 여기에 보여요"}</div>`}</div>`;
+    const l = feedList(), ra = rummyActive();
+    body.innerHTML = (ra && ra.turn === S.uid ? `<button class="row" id="rmBell" style="margin-bottom:10px;box-shadow:inset 0 0 0 2px #ffb400"><div class="th">🀄</div><div class="tx"><b>러미 타일 — 내 차례예요!</b><small>눌러서 이어하기</small></div></button>` : "") + `<div class="list feed">${l.map(i => `<div class="row"><div class="th">${(BLOCKS[i.type] || (/^k/.test(i.type) ? BLOCKS.korea : BLOCKS.calendar)).ic}</div><div class="tx"><b>${esc(nameOf(i.author))}님이 ${VERB[i.type] || "기록을 남겼어요"}</b><small>${esc(i.title || i.text || "").slice(0, 40)} · ${new Date(i.createdAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</small></div></div>`).join("") || `<div class="dash">${partnerIds().length ? "새 소식이 없어요" : "상대방이 기록을 남기면 여기에 보여요"}</div>`}</div>`;
+    const rb = $("#rmBell"); if (rb) rb.onclick = () => { closeSheet(); setTimeout(() => openRummy(rummyActive(), false), 350); };
   });
   updateBell();
 };
@@ -1343,7 +1431,7 @@ function hideSplash() {
 }
 setTimeout(hideSplash, 7000);
 // ---------- auto update ----------
-const BUILD = "b14";
+const BUILD = "b15";
 let updShown = false;
 async function hardRefresh() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.update().catch(() => { }); } catch { }
