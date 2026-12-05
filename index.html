@@ -860,6 +860,9 @@ function spinPick(kind) {
 
 // ---------- 러미 타일 ----------
 let rummyHist = false, rummyCur = null, rummyTurnKey = null;
+// Firestore는 '배열 안의 배열'을 저장할 수 없어서 바닥 세트를 {t:[...]} 형태로 바꿔 저장해요
+function rmIn(g) { if (!g) return g; const c = JSON.parse(JSON.stringify(g)); c.table = (c.table || []).map(s => Array.isArray(s) ? s : (s && s.t) || []); return c; }
+function rmOut(g) { const c = JSON.parse(JSON.stringify(g)); c.table = (c.table || []).map(s => Array.isArray(s) ? { t: s } : s); return c; }
 function rummyGames() { return S.items.filter(i => i.type === "rummy" && (i.players || []).includes(S.uid)).sort((a, b) => b.createdAt - a.createdAt); }
 function rummyActive() { return rummyGames().find(g => g.status === "playing"); }
 function rummyWins(uid) { return rummyGames().filter(g => g.status === "done" && g.winner === uid).length; }
@@ -869,7 +872,7 @@ function newRummy() {
   const p = partnerIds()[0]; if (!p) return newRummyBot();
   const a = rummyActive(); if (a) return openRummy(a, false);
   const id = "rm" + uidGen(), g = WooriRummy.logic.newGame([S.uid, p]);
-  addItemWithId(id, g);
+  addItemWithId(id, rmOut(g));
   toast(`${partnerName()}님에게 대결을 신청했어요 🀄`);
   openRummy({ ...g, id, author: S.uid, createdAt: Date.now() }, false);
 }
@@ -881,15 +884,23 @@ function openRummy(game, isBot) {
   if (!WooriRummy.isOpen()) { try { history.pushState({ w: "game" }, ""); rummyHist = true; } catch { } }
   rummyCur = { id: game.id, bot: isBot };
   WooriRummy.open({
-    game, me: S.uid, names: rummyNames(),
+    game: isBot ? game : rmIn(game), me: S.uid, names: rummyNames(),
     save: g => {
       if (isBot) {
         lsSet("wr_rm_bot", g);
         if (g.status === "done") { const w = lsGet("wr_rm_botwins", { me: 0, bot: 0 }); if (g.winner === S.uid) w.me++; else if (g.winner === "bot") w.bot++; lsSet("wr_rm_botwins", w); }
         refresh(); return;
       }
-      const patch = { ...g }; delete patch.id; delete patch.author; delete patch.createdAt;
-      updateItem(rummyCur.id, patch);
+      const patch = rmOut(g); delete patch.id; delete patch.author; delete patch.createdAt;
+      const gid = rummyCur.id, want = g.turnNo, wantStatus = g.status;
+      updateItem(gid, patch);
+      // 저장이 실패하면(인터넷 끊김 등) 화면을 서버 상태로 되돌리고 알려주기
+      setTimeout(() => {
+        const cur = S.items.find(i => i.id === gid);
+        if (S.mode === "fb" && cur && ((cur.turnNo || 0) < want || (wantStatus === "done" && cur.status !== "done"))) {
+          toast("저장이 안 됐어요. 인터넷을 확인하고 다시 해주세요"); if (WooriRummy.isOpen()) WooriRummy.update(rmIn(cur));
+        }
+      }, 6000);
     },
     onRematch: () => { if (isBot) newRummyBot(); else { const a = rummyActive(); if (a && a.id !== game.id) openRummy(a, false); else newRummy(); } },
     onClose: fromPop => { rummyCur = null; if (!fromPop && rummyHist) { rummyHist = false; skipPop++; try { history.back(); } catch { skipPop--; } } else rummyHist = false; },
@@ -898,7 +909,7 @@ function openRummy(game, isBot) {
 function rummySync() {
   const a = rummyActive();
   if (window.WooriRummy && WooriRummy.isOpen() && rummyCur && !rummyCur.bot) {
-    const g = S.items.find(i => i.id === rummyCur.id); if (g) WooriRummy.update(g);
+    const g = S.items.find(i => i.id === rummyCur.id); if (g) WooriRummy.update(rmIn(g));
   }
   const k = a ? a.id + ":" + a.turnNo : null;
   if (a && a.turn === S.uid && rummyTurnKey !== null && k !== rummyTurnKey && !(window.WooriRummy && WooriRummy.isOpen())) toast("🀄 러미 타일: 내 차례예요!");
@@ -1431,7 +1442,7 @@ function hideSplash() {
 }
 setTimeout(hideSplash, 7000);
 // ---------- auto update ----------
-const BUILD = "b15";
+const BUILD = "b16";
 let updShown = false;
 async function hardRefresh() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.update().catch(() => { }); } catch { }
