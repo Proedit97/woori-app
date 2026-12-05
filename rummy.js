@@ -146,8 +146,42 @@
   }
 
   // ---------- 화면 ----------
-  let opCount = null, opDiff = 0, root, opts = {}, G = null, before = null, W = null, sel = new Set(), sortMode = "color", me = null, botTimer = 0, msgT = 0;
+  let chatOpen = false, chatSeen = 0, chatKnown = null, opCount = null, opDiff = 0, root, opts = {}, G = null, before = null, W = null, sel = new Set(), sortMode = "color", me = null, botTimer = 0, msgT = 0;
   const $ = s => root.querySelector(s);
+  let main = null;
+  const QUICK_E = ["👍", "😂", "😱", "🔥", "❤️", "🤔", "😭"];
+  const QUICK_T = ["빨리 해~ 😆", "오 잘했다!", "그거 내가 하려던 건데!", "봐줘 🥺", "이번 판은 내가 이긴다", "고민 중…"];
+  const isEmo = t => /^\p{Extended_Pictographic}(\uFE0F|\u200D\p{Extended_Pictographic})*$/u.test(t);
+  function chatMsgs() { try { return (opts.chat && opts.chat.list()) || []; } catch { return []; } }
+  function unread() { return chatMsgs().filter(m => !m.mine && m.at > chatSeen).length; }
+  function seeKey() { return "wr_rmchat_seen_" + (G && G.id); }
+  function markSeen() { const l = chatMsgs(); chatSeen = l.length ? Math.max(chatSeen, l[l.length - 1].at) : chatSeen; try { localStorage.setItem(seeKey(), String(chatSeen)); } catch { } }
+  function toggleChat(on) {
+    chatOpen = on; const p = root.querySelector(".rm-chatp"); p.classList.toggle("on", on);
+    if (on) { renderChat(); markSeen(); render(); setTimeout(() => { const l = p.querySelector(".rc-list"); l.scrollTop = l.scrollHeight; }, 30); }
+    else { const i = p.querySelector("input"); if (i) i.blur(); }
+  }
+  function renderChat() {
+    const list = root.querySelector(".rc-list"), msgs = chatMsgs();
+    const near = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    list.innerHTML = msgs.length ? msgs.map(m => { const t = new Date(m.at).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" }); return `<div class="rc-m ${m.mine ? "me" : "you"} ${isEmo(m.text) ? "emo" : ""}">${esc(m.text)}</div><div class="rc-t ${m.mine ? "me" : ""}">${m.mine ? "" : esc(m.name) + " · "}${t}</div>`; }).join("") : `<div class="rc-empty">게임하면서 수다 떨어요 💬<br>아래 버튼으로 빠르게 보낼 수도 있어요</div>`;
+    if (near) list.scrollTop = list.scrollHeight;
+  }
+  function sendChat(t) {
+    if (!opts.chat) return; t = String(t).slice(0, 200);
+    try { opts.chat.send(t); } catch (e) { console.warn(e); }
+    if (isEmo(t)) floatEmo(t, true);
+  }
+  function floatEmo(e, mine) {
+    const el = document.createElement("div"); el.className = "rm-float"; el.textContent = e;
+    el.style.left = (mine ? 62 + Math.random() * 18 : 12 + Math.random() * 18) + "%"; el.style.top = "55%";
+    root.appendChild(el); setTimeout(() => el.remove(), 1900);
+  }
+  function bubble(m) {
+    const box = root.querySelector(".rm-bubbles"); const el = document.createElement("div"); el.className = "rm-bub";
+    el.innerHTML = `<b>${esc(m.name)}</b>${esc(m.text)}`; box.appendChild(el); setTimeout(() => el.remove(), 3900);
+    while (box.children.length > 3) box.firstChild.remove();
+  }
   const clone = o => JSON.parse(JSON.stringify(o));
   const myTurn = () => G && G.status === "playing" && G.turn === me;
   const nm = id => (opts.names && opts.names[id]) || (id === "bot" ? "연습 상대" : "상대");
@@ -161,6 +195,31 @@
 #rummy .rm-x{width:36px;height:36px;border-radius:12px;background:#ffffff22;border:0;color:#fff;font-size:16px;flex:none}
 #rummy .rm-op{flex:1;min-width:0}#rummy .rm-op b{display:block;font-size:15px}#rummy .rm-op small{opacity:.8;font-size:12px}
 #rummy .rm-pool{background:#0003;border-radius:12px;padding:6px 10px;font-size:12px;text-align:center;flex:none}#rummy .rm-pool b{display:block;font-size:16px}
+#rummy .rm-chatb{width:40px;height:36px;border-radius:12px;background:#ffffff22;border:0;color:#fff;font-size:18px;position:relative;flex:none}
+#rummy .rm-chatb i{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;border-radius:9px;background:#ff4d6d;color:#fff;font:800 11px Inter,sans-serif;font-style:normal;display:grid;place-items:center;padding:0 4px}
+#rummy .rm-chatp{position:absolute;left:0;right:0;bottom:0;height:min(62%,520px);background:#fffdf8;color:#2b2420;border-radius:22px 22px 0 0;box-shadow:0 -10px 30px #0006;display:flex;flex-direction:column;z-index:8;padding-bottom:env(safe-area-inset-bottom);transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.9,.3,1)}
+#rummy .rm-chatp.on{transform:none}
+#rummy .rc-head{display:flex;align-items:center;padding:12px 14px 8px;font-weight:800}
+#rummy .rc-head button{margin-left:auto;width:32px;height:32px;border-radius:10px;border:0;background:#f1ebe2;font-size:15px;color:#2b2420}
+#rummy .rc-list{flex:1;overflow:auto;padding:4px 12px 8px;display:flex;flex-direction:column;gap:6px}
+#rummy .rc-m{max-width:78%;padding:8px 12px;border-radius:16px;font-size:14px;line-height:1.4;word-break:break-word;white-space:pre-wrap}
+#rummy .rc-m.me{align-self:flex-end;background:#7b61ff;color:#fff;border-bottom-right-radius:5px}
+#rummy .rc-m.you{align-self:flex-start;background:#efe8dd;border-bottom-left-radius:5px}
+#rummy .rc-m.emo{background:none;font-size:34px;padding:0 4px}
+#rummy .rc-t{font-size:10px;opacity:.55;margin:-2px 4px 2px}#rummy .rc-t.me{align-self:flex-end}
+#rummy .rc-empty{margin:auto;opacity:.55;font-size:13px;text-align:center}
+#rummy .rc-quick{display:flex;gap:6px;overflow-x:auto;padding:6px 12px;flex:none}
+#rummy .rc-quick button{flex:none;border:0;border-radius:999px;background:#f1ebe2;padding:7px 11px;font-size:13px;font-weight:700;color:#2b2420}
+#rummy .rc-quick .e{font-size:18px;padding:4px 9px}
+#rummy .rc-in{display:flex;gap:8px;padding:6px 12px 12px;flex:none}
+#rummy .rc-in input{flex:1;border:1px solid #e3d9cb;border-radius:14px;padding:11px 12px;font-size:15px;outline:none;background:#fff;color:#2b2420}
+#rummy .rc-in button{border:0;border-radius:14px;background:#7b61ff;color:#fff;font-weight:800;padding:0 16px}
+#rummy .rm-bubbles{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 158px);display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none;z-index:7}
+#rummy .rm-bub{background:#fffdf8;color:#2b2420;padding:8px 12px;border-radius:16px 16px 16px 5px;font-size:14px;font-weight:600;box-shadow:0 6px 16px #0005;max-width:80%;animation:bubIn .25s ease,bubOut .4s ease 3.4s forwards}
+#rummy .rm-bub b{color:#7b61ff;margin-right:6px}
+@keyframes bubIn{from{transform:translateY(-8px);opacity:0}}@keyframes bubOut{to{opacity:0;transform:translateY(-6px)}}
+#rummy .rm-float{position:absolute;font-size:44px;pointer-events:none;z-index:9;animation:floatUp 1.8s ease-out forwards}
+@keyframes floatUp{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:1;transform:translateY(-20px) scale(1.15)}100%{transform:translateY(-260px) scale(1);opacity:0}}
 #rummy .rm-oprack{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;align-items:center;padding:2px 14px 10px;min-height:30px}
 #rummy .rb{width:18px;height:25px;border-radius:4px;background:linear-gradient(135deg,#8f7bff,#c9a2ff);box-shadow:0 2px 0 #5b48c2,0 3px 5px #0004;position:relative;flex:none}
 #rummy .rb::after{content:"♥";color:#ffffffaa;font-size:10px;position:absolute;inset:0;display:grid;place-items:center}
@@ -219,9 +278,10 @@
     const hint = mine && !G.melded[me] ? `첫 등록 ${meldPoints(before, W, me)}/${MELD}점` : mine && played ? `이번 턴 ${played}장 냄` : "";
     const last = (G.log || []).slice(-1)[0];
     const lastTxt = last && last.by !== me ? (last.t === "play" ? `${nm(last.by)}님이 ${last.n}장 냈어요` : last.t === "draw" ? `${nm(last.by)}님이 한 장 가져갔어요` : `${nm(last.by)}님이 넘겼어요`) : "";
-    root.innerHTML = `
+    main.innerHTML = `
       <div class="rm-top"><button class="rm-x" aria-label="닫기">✕</button>
         <div class="rm-op"><b>${esc(nm(op))} · 손패 ${(G.hands[op] || []).length}장</b><small>${G.melded[op] ? "등록 완료" : "아직 등록 전"}${lastTxt ? " · " + esc(lastTxt) : ""}</small></div>
+        ${opts.chat ? `<button class="rm-chatb" data-chat aria-label="채팅">💬${unread() ? `<i>${unread()}</i>` : ""}</button>` : ""}
         <div class="rm-pool">더미<b>${G.pool.length}</b></div></div>
       ${opRack(op)}
       <div class="rm-bar ${mine ? "mine" : ""}">${status}<span>${hint}</span></div>
@@ -261,6 +321,7 @@
 
   function wire() {
     $(".rm-x").onclick = () => api.close();
+    const cb = root.querySelector("[data-chat]"); if (cb) cb.onclick = () => toggleChat(true);
     const c = root.querySelector("[data-close]"); if (c) c.onclick = () => api.close();
     const rm = root.querySelector("[data-rematch]"); if (rm) rm.onclick = () => opts.onRematch && opts.onRematch();
     root.querySelectorAll(".rt[data-t]").forEach(b => b.onclick = e => {
@@ -315,9 +376,22 @@
     open(o) {
       opts = o || {}; me = opts.me; css();
       try { sortMode = localStorage.getItem("wr_rm_sort") || "color"; } catch { }
-      if (!root) { root = document.createElement("div"); root.id = "rummy"; document.body.appendChild(root); }
+      if (!root) {
+        root = document.createElement("div"); root.id = "rummy"; document.body.appendChild(root);
+        root.innerHTML = `<div id="rmMain" style="display:contents"></div><div class="rm-bubbles"></div>
+          <div class="rm-chatp" aria-label="채팅"><div class="rc-head">💬 채팅<button data-cclose aria-label="채팅 닫기">✕</button></div><div class="rc-list"></div>
+          <div class="rc-quick">${QUICK_E.map(e => `<button class="e" data-q="${e}">${e}</button>`).join("")}${QUICK_T.map(t => `<button data-q="${t}">${t}</button>`).join("")}</div>
+          <form class="rc-in"><input maxlength="200" placeholder="메시지 보내기" enterkeyhint="send"><button>전송</button></form></div>`;
+        main = root.querySelector("#rmMain");
+        root.querySelector("[data-cclose]").onclick = () => toggleChat(false);
+        root.querySelectorAll("[data-q]").forEach(b => b.onclick = () => sendChat(b.dataset.q));
+        root.querySelector(".rc-in").onsubmit = e => { e.preventDefault(); const inp = e.target.querySelector("input"); const v = inp.value.trim(); if (!v) return; inp.value = ""; sendChat(v); };
+      }
       root.style.display = "flex";
-      opCount = null; G = clone(opts.game); before = clone(G); W = clone(G); sel.clear(); render(); scheduleBot();
+      opCount = null; chatOpen = false; chatKnown = null; G = clone(opts.game);
+      try { chatSeen = +localStorage.getItem("wr_rmchat_seen_" + opts.game.id) || 0; } catch { chatSeen = 0; }
+      root.querySelector(".rm-chatp").classList.remove("on"); root.querySelector(".rm-chatp").style.display = opts.chat ? "" : "none";
+      before = clone(G); W = clone(G); sel.clear(); render(); scheduleBot();
     },
     update(g) {
       if (!api.isOpen() || !g) return;
@@ -326,6 +400,20 @@
       const becameMine = g.turn === me && G && G.turn !== me && g.status === "playing";
       G = clone(g); before = clone(g); W = clone(g); sel.clear(); render();
       if (becameMine) { toast("내 차례예요!"); try { navigator.vibrate && navigator.vibrate([30, 60, 30]); } catch { } }
+    },
+    chatUpdate() {
+      if (!api.isOpen() || !opts.chat) return;
+      const msgs = chatMsgs(), ids = new Set(msgs.map(m => m.id));
+      if (chatKnown) {
+        for (const m of msgs) if (!chatKnown.has(m.id) && !m.mine) {
+          if (isEmo(m.text)) floatEmo(m.text, false);
+          if (!chatOpen) bubble(m);
+          try { navigator.vibrate && navigator.vibrate(20); } catch { }
+        }
+      }
+      chatKnown = ids;
+      if (chatOpen) { renderChat(); markSeen(); }
+      const b = root.querySelector("[data-chat]"); if (b) { const n = unread(); b.innerHTML = "💬" + (n ? `<i>${n}</i>` : ""); }
     },
     close(fromPop) {
       if (!root) return; clearTimeout(botTimer); root.style.display = "none";
