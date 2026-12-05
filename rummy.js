@@ -146,7 +146,7 @@
   }
 
   // ---------- 화면 ----------
-  let root, opts = {}, G = null, before = null, W = null, sel = new Set(), sortMode = "color", me = null, botTimer = 0, msgT = 0;
+  let opCount = null, opDiff = 0, root, opts = {}, G = null, before = null, W = null, sel = new Set(), sortMode = "color", me = null, botTimer = 0, msgT = 0;
   const $ = s => root.querySelector(s);
   const clone = o => JSON.parse(JSON.stringify(o));
   const myTurn = () => G && G.status === "playing" && G.turn === me;
@@ -161,6 +161,17 @@
 #rummy .rm-x{width:36px;height:36px;border-radius:12px;background:#ffffff22;border:0;color:#fff;font-size:16px;flex:none}
 #rummy .rm-op{flex:1;min-width:0}#rummy .rm-op b{display:block;font-size:15px}#rummy .rm-op small{opacity:.8;font-size:12px}
 #rummy .rm-pool{background:#0003;border-radius:12px;padding:6px 10px;font-size:12px;text-align:center;flex:none}#rummy .rm-pool b{display:block;font-size:16px}
+#rummy .rm-oprack{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;align-items:center;padding:2px 14px 10px;min-height:30px}
+#rummy .rb{width:18px;height:25px;border-radius:4px;background:linear-gradient(135deg,#8f7bff,#c9a2ff);box-shadow:0 2px 0 #5b48c2,0 3px 5px #0004;position:relative;flex:none}
+#rummy .rb::after{content:"♥";color:#ffffffaa;font-size:10px;position:absolute;inset:0;display:grid;place-items:center}
+#rummy .rb.in{animation:rbIn .5s ease}
+@keyframes rbIn{0%{transform:translateY(-14px) scale(.6);opacity:0}100%{transform:none;opacity:1}}
+#rummy .rb-diff{font-size:12px;font-weight:800;margin-left:6px;padding:2px 8px;border-radius:999px;animation:rbFade 2.4s ease forwards}
+#rummy .rb-diff.down{background:#ffd43b;color:#3b2f00}#rummy .rb-diff.up{background:#ffffff33}
+@keyframes rbFade{0%,70%{opacity:1}100%{opacity:0}}
+#rummy .rm-card .left{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin:6px 0 2px}
+#rummy .rm-card .left .rt{width:24px;height:32px;font-size:14px}
+#rummy .rm-card .lab{font-size:12px;font-weight:700;opacity:.7;margin-top:8px}
 #rummy .rm-bar{margin:0 12px;padding:9px 12px;border-radius:12px;background:#0003;font-size:13px;font-weight:700;display:flex;gap:8px;align-items:center}
 #rummy .rm-bar.mine{background:#ffd43b;color:#3b2f00}
 #rummy .rm-bar span{margin-left:auto;font-weight:600;opacity:.85}
@@ -185,8 +196,8 @@
 #rummy .rm-msg.on{opacity:1}
 #rummy .rm-end{position:absolute;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:6}
 #rummy .rm-card{background:#fff;color:#1f2a24;border-radius:24px;padding:24px 20px;width:min(320px,88%);text-align:center}
-#rummy .rm-card h2{margin:0 0 6px}#rummy .rm-card button{display:block;width:100%;border:0;border-radius:14px;padding:13px;font-weight:800;margin-top:10px;background:#2f6f5a;color:#fff}
-#rummy .rm-card .sub{background:#e9f2ee;color:#1f2a24}
+#rummy .rm-card h2{margin:0 0 6px}#rummy .rm-card > button{display:block;width:100%;border:0;border-radius:14px;padding:13px;font-weight:800;margin-top:10px;background:#2f6f5a;color:#fff}
+#rummy .rm-card > .sub{background:#e9f2ee;color:#1f2a24}
 #rummy .rm-empty{opacity:.7;font-size:13px;margin:auto;text-align:center;line-height:1.6}`;
     document.head.appendChild(st);
   }
@@ -212,6 +223,7 @@
       <div class="rm-top"><button class="rm-x" aria-label="닫기">✕</button>
         <div class="rm-op"><b>${esc(nm(op))} · 손패 ${(G.hands[op] || []).length}장</b><small>${G.melded[op] ? "등록 완료" : "아직 등록 전"}${lastTxt ? " · " + esc(lastTxt) : ""}</small></div>
         <div class="rm-pool">더미<b>${G.pool.length}</b></div></div>
+      ${opRack(op)}
       <div class="rm-bar ${mine ? "mine" : ""}">${status}<span>${hint}</span></div>
       <div class="rm-table">${W.table.map((s, i) => { const inf = setInfo(s), fresh = !oldKeys.has(key(s)); return `<div class="rset ${inf.ok ? "" : "bad"} ${fresh && mine ? "fresh" : ""}" data-set="${i}">${inf.order.map(id => tileHTML(id, (sel.has(id) ? "sel " : "") + (!tbl0.has(id) && mine ? "nw" : ""))).join("")}${mine && sel.size ? `<button class="radd" data-add="${i}" aria-label="이 세트에 넣기">+</button>` : ""}</div>`; }).join("")}
         ${mine && sel.size ? `<button class="rnew" data-new>＋ 새 세트</button>` : ""}
@@ -228,11 +240,22 @@
       ${G.status === "done" ? endHTML() : ""}`;
     wire();
   }
+  function opRack(op) {
+    const n = (G.hands[op] || []).length;
+    if (opCount !== null && n !== opCount) opDiff = n - opCount;
+    const grown = opDiff > 0 ? opDiff : 0;
+    const backs = Array.from({ length: n }, (_, i) => `<span class="rb ${i >= n - grown ? "in" : ""}"></span>`).join("");
+    const diff = opDiff ? `<span class="rb-diff ${opDiff < 0 ? "down" : "up"}">${opDiff < 0 ? `${-opDiff}장 냈어요` : `+${opDiff}장`}</span>` : "";
+    opCount = n; opDiff = 0;
+    return `<div class="rm-oprack" aria-label="상대 손패 ${n}장">${backs || `<span style="font-size:12px;opacity:.8">손패를 다 냈어요!</span>`}${diff}</div>`;
+  }
   function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
   function endHTML() {
     const op = other(G, me), win = G.winner === me, draw = G.winner === "draw";
     return `<div class="rm-end"><div class="rm-card"><div style="font-size:46px">${draw ? "🤝" : win ? "🏆" : "🥲"}</div><h2>${draw ? "무승부!" : win ? "이겼어요!" : `${esc(nm(op))}님 승리!`}</h2>
       <div style="font-size:14px;opacity:.8">남은 손패 · 나 ${handSum(G.hands[me])}점 / ${esc(nm(op))} ${handSum(G.hands[op])}점</div>
+      ${(G.hands[op] || []).length ? `<div class="lab">${esc(nm(op))}님이 들고 있던 타일</div><div class="left">${sortLoose(G.hands[op]).map(id => tileHTML(id)).join("")}</div>` : ""}
+      ${(G.hands[me] || []).length ? `<div class="lab">내가 들고 있던 타일</div><div class="left">${sortLoose(G.hands[me]).map(id => tileHTML(id)).join("")}</div>` : ""}
       ${opts.onRematch ? `<button data-rematch>한 판 더</button>` : ""}<button class="sub" data-close>닫기</button></div></div>`;
   }
 
@@ -294,7 +317,7 @@
       try { sortMode = localStorage.getItem("wr_rm_sort") || "color"; } catch { }
       if (!root) { root = document.createElement("div"); root.id = "rummy"; document.body.appendChild(root); }
       root.style.display = "flex";
-      G = clone(opts.game); before = clone(G); W = clone(G); sel.clear(); render(); scheduleBot();
+      opCount = null; G = clone(opts.game); before = clone(G); W = clone(G); sel.clear(); render(); scheduleBot();
     },
     update(g) {
       if (!api.isOpen() || !g) return;
