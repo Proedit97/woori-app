@@ -285,6 +285,7 @@ window.__splashT0=Date.now();})();
 <script src="tetris.js"></script>
 <script src="rummy.js"></script>
 <script src="lasertag.js"></script>
+<script src="life.js"></script>
 <script>
 "use strict";
 // ---------- helpers ----------
@@ -631,6 +632,7 @@ const BLOCKS = {
   tetris: { name: "블록 쌓기", ic: "🧱" },
   rummy: { name: "러미 타일", ic: "🀄" },
   laser: { name: "레이저 태그", ic: "🔫" },
+  life: { name: "인생 로드", ic: "🛣️" },
   pickfood: { name: "오늘 뭐 먹지", ic: "🍽️" },
   pickdate: { name: "랜덤 데이트", ic: "🎲" },
 };
@@ -665,6 +667,12 @@ function cardHTML(id) {
       const kind = id === "pickfood" ? "food" : "date";
       const last = S.items.filter(i => i.type === "pick" && i.kind === kind).sort((a, b) => b.createdAt - a.createdAt)[0], isT = last && last.date === today();
       return head() + (last ? `<div class="pickc"><span>${esc(last.emoji || "🎲")}</span><div><small>${isT ? (kind === "food" ? "오늘의 메뉴" : "오늘의 데이트") : "지난번 결정 · " + esc(last.date)}</small><b>${esc(last.text)}</b></div></div>` : `<div class="dash">${kind === "food" ? "고민될 땐 랜덤으로 정해요!" : "뭐 할지 모르겠을 땐 뽑아봐요!"}</div>`) + `<button class="pill pri" data-act="${kind === "food" ? "pickFood" : "pickDate"}">🎲 ${kind === "food" ? "메뉴 뽑기" : "데이트 뽑기"}</button>`;
+    }
+    case "life": {
+      const a = lifeActive(), ps = partnerIds(), mw = lifeWins(S.uid), pw = ps.length ? lifeWins(ps[0]) : 0;
+      const sc = `<div class="two" style="margin-bottom:10px"><div class="skb ${mw > pw ? "win" : ""}"><small>${esc(myName())}</small><b>${mw}승</b></div><div class="skb ${pw > mw ? "win" : ""}"><small>${esc(partnerName())}</small><b>${pw}승</b></div></div>`;
+      if (a) { const mine = a.turn === S.uid, op = a.players.find(x => x !== S.uid); return head() + sc + `<div class="pickc" style="${mine ? "box-shadow:inset 0 0 0 2px #ffb400" : ""}"><span>${mine ? "🔔" : "⏳"}</span><div><small>진행 중 · 나 ${Math.round(a.money[S.uid]).toLocaleString("ko-KR")}만 / 상대 ${Math.round(a.money[op]).toLocaleString("ko-KR")}만</small><b>${mine ? "내 차례예요!" : esc(partnerName()) + "님 차례예요"}</b></div></div><button class="pill pri" data-act="lifeGo">🛣️ 이어하기</button>`; }
+      return head() + sc + `<button class="pill pri" data-act="lifeGo">🛣️ ${ps.length ? esc(partnerName()) + "님에게 대결 신청" : "연습 상대와 하기"}</button>`;
     }
     case "laser": {
       const a = laserActive(), ps = partnerIds(), mw = laserWins(S.uid), pw = ps.length ? laserWins(ps[0]) : 0;
@@ -753,6 +761,7 @@ function refresh(noNames) {
   fixPatterns($("#home"));
   try { rummySync(); } catch (e) { console.warn(e); }
   try { laserSync(); } catch (e) { console.warn(e); }
+  try { lifeSync(); } catch (e) { console.warn(e); }
   updateBell();
   if (sheetRender) sheetRender();
   if (pageRender) pageRender();
@@ -865,6 +874,45 @@ function spinPick(kind) {
     setTimeout(() => { pickSpinning = false; sheetRender && sheetRender(); }, 650);
   };
   tick();
+}
+
+// ---------- 인생 로드 ----------
+let lifeHist = false, lifeCur = null, lifeTurnKey = null;
+function lifeGames() { return S.items.filter(i => i.type === "life" && (i.players || []).includes(S.uid)).sort((a, b) => b.createdAt - a.createdAt); }
+function lifeActive() { return lifeGames().find(g => g.status === "playing"); }
+function lifeWins(uid) { return lifeGames().filter(g => g.status === "done" && g.winner === uid).length; }
+function lifeNames() { const n = { [S.uid]: myName(), bot: "연습 상대" }; partnerIds().forEach(p => n[p] = nameOf(p)); return n; }
+function newLife() {
+  if (!window.WooriLife) return toast("게임을 불러오지 못했어요");
+  const p = partnerIds()[0]; if (!p) return newLifeBot();
+  const a = lifeActive(); if (a) return openLife(a, false);
+  const id = "lf" + uidGen(), g = WooriLife.logic.newGame([S.uid, p]);
+  addItemWithId(id, g);
+  toast(`${partnerName()}님에게 인생 로드 대결을 신청했어요 🛣️`);
+  openLife({ ...g, id, author: S.uid, createdAt: Date.now() }, false);
+}
+function newLifeBot() { if (!window.WooriLife) return; const g = { ...WooriLife.logic.newGame([S.uid, "bot"]), id: "bot" }; lsSet("wr_life_bot", g); openLife(g, true); }
+function openLife(game, isBot) {
+  if (!WooriLife.isOpen()) { try { history.pushState({ w: "game" }, ""); lifeHist = true; } catch { } }
+  lifeCur = { id: game.id, bot: isBot };
+  WooriLife.open({
+    game, me: S.uid, names: lifeNames(),
+    save: g => {
+      if (isBot) { lsSet("wr_life_bot", g); if (g.status === "done") { const w = lsGet("wr_life_botwins", { me: 0, bot: 0 }); if (g.winner === S.uid) w.me++; else if (g.winner === "bot") w.bot++; lsSet("wr_life_botwins", w); } refresh(); return; }
+      const patch = JSON.parse(JSON.stringify(g)); delete patch.id; delete patch.author; delete patch.createdAt;
+      const gid = lifeCur.id, want = g.turnNo; updateItem(gid, patch);
+      setTimeout(() => { const cur = S.items.find(i => i.id === gid); if (S.mode === "fb" && cur && (cur.turnNo || 0) < want) { toast("저장이 안 됐어요. 인터넷을 확인하고 다시 해주세요"); if (WooriLife.isOpen()) WooriLife.update(cur); } }, 6000);
+    },
+    onRematch: () => { WooriLife.close(true); lifeHist = false; setTimeout(() => isBot ? newLifeBot() : newLife(), 50); },
+    onClose: fromPop => { lifeCur = null; if (!fromPop && lifeHist) { lifeHist = false; skipPop++; try { history.back(); } catch { skipPop--; } } else lifeHist = false; },
+  });
+}
+function lifeSync() {
+  const a = lifeActive();
+  if (window.WooriLife && WooriLife.isOpen() && lifeCur && !lifeCur.bot) { const g = S.items.find(i => i.id === lifeCur.id); if (g) WooriLife.update(g); }
+  const k = a ? a.id + ":" + a.turnNo : "";
+  if (a && a.turn === S.uid && lifeTurnKey !== null && k !== lifeTurnKey && !(window.WooriLife && WooriLife.isOpen())) toast("🛣️ 인생 로드: 내 차례예요!");
+  lifeTurnKey = k;
 }
 
 // ---------- 레이저 태그 ----------
@@ -1005,6 +1053,7 @@ window.addEventListener("popstate", () => {
   if (window.WooriBlocks && WooriBlocks.isOpen()) { blocksHist = false; WooriBlocks.close(true); return; }
   if (window.WooriRummy && WooriRummy.isOpen()) { rummyHist = false; WooriRummy.close(true); return; }
   if (window.WooriLaser && WooriLaser.isOpen()) { laserHist = false; WooriLaser.close(true); return; }
+  if (window.WooriLife && WooriLife.isOpen()) { lifeHist = false; WooriLife.close(true); return; }
   if ($("#sheet").classList.contains("on")) { sheetHist = false; realCloseSheet(); return; }
   if (pageStack.length) { pageHist = Math.max(0, pageHist - 1); pageStack.pop(); showPage(); }
 });
@@ -1047,6 +1096,7 @@ $("#hero").onclick = () => { openSettings(); openCouple(); };
 const ACTIONS = {
   suikaPlay: () => playSuika(),
   blocksPlay: () => playBlocks(),
+  lifeGo: () => { const a = lifeActive(); if (a) openLife(a, false); else if (partnerIds().length) newLife(); else newLifeBot(); },
   laserGo: () => { const a = laserActive(); if (a) openLaser(a, "duel"); else if (partnerIds().length) newLaser(); else openLaser(null, "practice"); },
   rummyGo: () => { const a = rummyActive(); if (a) openRummy(a, false); else if (partnerIds().length) newRummy(); else newRummyBot(); },
   pickFood: () => openPick("food", true),
@@ -1075,6 +1125,29 @@ function openBlock(id) {
     let h = "";
     const onHome = (S.settings.blocks || []).includes(id);
     switch (id) {
+      case "life": {
+        const a = lifeActive(), done = lifeGames().filter(g => g.status === "done" && g.winner !== "cancel").slice(0, 10), bot = lsGet("wr_life_bot", null), bw = lsGet("wr_life_botwins", { me: 0, bot: 0 });
+        h = `<div class="card" style="background:var(--card-solid)">${cardHTML("life").replace(/<h3>.*?<\/h3>/, "")}</div>
+          ${a ? `<button class="danger" data-resign>이번 판 포기하기</button>` : ""}
+          <div class="sec">연습 상대(봇)와 하기 <small>${bw.me}승 ${bw.bot}패</small></div>
+          <div class="two"><button class="chip on" data-botnew style="padding:12px">새 연습 게임</button><button class="chip" data-botgo style="padding:12px" ${bot && bot.status === "playing" ? "" : "disabled style='opacity:.4;padding:12px'"}>연습 이어하기</button></div>
+          <div class="sec">규칙</div>
+          <div class="list">
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">🎡 룰렛(1~10)을 돌려 출발부터 은퇴까지</b><small>은퇴할 때 재산이 더 많은 사람이 승리!</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">🔀 갈림길: 대학 vs 바로 취업, 안정 vs 도전</b><small>대학은 등록금이 들지만 월급 높은 직업 · 도전 루트는 대박 아니면 쪽박</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">💰 월급날은 지나가기만 해도 월급을 받아요</b><small>🛑 표시 칸(취업·결혼식·내 집 마련·은퇴)에서는 꼭 멈춰요</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">💞 커플 미션 칸에서는 둘이 진짜로 해보기!</b><small>❤️ 행복 1개 = 30만 원으로 쳐서 최종 재산에 더해요</small></div></div>
+            <div class="row" style="padding:10px 14px"><div class="tx"><b style="white-space:normal">🏠 집은 은퇴할 때 더 비싸게 팔려요</b><small>돈이 모자라면 빚이 되고, 빚은 은퇴 때 25% 이자가 붙어요 · 먼저 은퇴하면 +200만</small></div></div>
+          </div>
+          <div class="sec">지난 대결</div>
+          <div class="list">${done.map(g => `<div class="row" style="padding:10px 14px"><div class="th" style="width:40px;height:40px;font-size:20px">${g.winner === S.uid ? "🏆" : g.winner === "draw" ? "🤝" : "🎉"}</div><div class="tx"><b>${g.winner === "draw" ? "무승부" : esc(nameOf(g.winner)) + " 승리"}${g.resigned ? " (기권)" : ""}</b><small>${new Date(g.ended || g.createdAt).toLocaleDateString("ko-KR")}${g.final ? " · " + Object.entries(g.final).map(([k, v]) => esc(nameOf(k)) + " " + Math.round(v).toLocaleString("ko-KR") + "만").join(" / ") : ""}</small></div></div>`).join("") || `<div class="muted">아직 끝난 대결이 없어요</div>`}</div>`;
+        body.innerHTML = h + blockCtl(id);
+        body.querySelector("[data-act]").onclick = ACTIONS.lifeGo;
+        body.querySelector("[data-botnew]").onclick = () => newLifeBot();
+        const bg = body.querySelector("[data-botgo]"); if (bg && bot && bot.status === "playing") bg.onclick = () => openLife(bot, true);
+        const rs = body.querySelector("[data-resign]"); if (rs) rs.onclick = function () { if (!this.dataset.sure) { this.dataset.sure = 1; this.textContent = "정말 포기할까요? 한 번 더 누르면 상대 승리"; return; } updateItem(a.id, { status: "done", winner: a.players.find(x => x !== S.uid), resigned: S.uid, ended: Date.now() }); toast("이번 판은 상대 승리로 끝났어요"); };
+        break;
+      }
       case "laser": {
         const done = laserGames().filter(g => g.status === "done" && g.winner !== "cancel").slice(0, 10), a = laserActive();
         h = `<div class="card" style="background:var(--card-solid)">${cardHTML("laser").replace(/<h3>.*?<\/h3>/, "")}</div>
@@ -1365,8 +1438,8 @@ function openForm(type, editId, presetCat) {
 
 // ---------- bell / activity ----------
 function feedList() { return S.items.filter(i => i.type !== "rmchat" && i.type !== "lthit" && i.type !== "ltready" && (!isMe(i) && i.type !== "habit" || (i.type === "habit" && !isMe(i)))).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30); }
-function updateBell() { const seen = lsGet("wr_seen", 0), ra = (typeof rummyActive === "function") && rummyActive(); $("#bellDot").hidden = !(S.settings.feed !== false && (feedList().some(i => i.createdAt > seen) || (ra && (ra.turn === S.uid || rmUnread(ra) > 0)))); }
-const VERB = { ltag: "레이저 태그 대결을 신청했어요 🔫", rmchat: "메시지를 보냈어요", rummy: "러미 타일 대결을 신청했어요 🀄", tetris: "블록 쌓기 최고 기록을 세웠어요 🧱", pick: "랜덤으로 정했어요 🎲", pickopt: "랜덤 후보를 추가했어요", suika: "수박게임 최고 기록을 세웠어요 🍉", kdist: "데이트 지도에 다녀온 곳을 표시했어요", kphoto: "데이트 지도에 사진을 올렸어요", album: "사진을 올렸어요", budget: "데이트 비용을 기록했어요", diary: "일기를 썼어요", world: "다녀온 나라를 표시했어요", korea: "다녀온 지역을 표시했어요", habit: "오늘 체크를 했어요", free: "메모를 남겼어요", bucket: "버킷리스트를 추가했어요", food: "맛집을 기록했어요", culture: "문화생활을 기록했어요", event: "일정을 추가했어요", request: "기능을 요청했어요" };
+function updateBell() { const seen = lsGet("wr_seen", 0), ra = (typeof rummyActive === "function") && rummyActive(); $("#bellDot").hidden = !(S.settings.feed !== false && (feedList().some(i => i.createdAt > seen) || (ra && (ra.turn === S.uid || rmUnread(ra) > 0)) || (typeof lifeActive === "function" && lifeActive() && lifeActive().turn === S.uid))); }
+const VERB = { life: "인생 로드 대결을 신청했어요 🛣️", ltag: "레이저 태그 대결을 신청했어요 🔫", rmchat: "메시지를 보냈어요", rummy: "러미 타일 대결을 신청했어요 🀄", tetris: "블록 쌓기 최고 기록을 세웠어요 🧱", pick: "랜덤으로 정했어요 🎲", pickopt: "랜덤 후보를 추가했어요", suika: "수박게임 최고 기록을 세웠어요 🍉", kdist: "데이트 지도에 다녀온 곳을 표시했어요", kphoto: "데이트 지도에 사진을 올렸어요", album: "사진을 올렸어요", budget: "데이트 비용을 기록했어요", diary: "일기를 썼어요", world: "다녀온 나라를 표시했어요", korea: "다녀온 지역을 표시했어요", habit: "오늘 체크를 했어요", free: "메모를 남겼어요", bucket: "버킷리스트를 추가했어요", food: "맛집을 기록했어요", culture: "문화생활을 기록했어요", event: "일정을 추가했어요", request: "기능을 요청했어요" };
 $("#btnBell").onclick = () => {
   lsSet("wr_seen", Date.now());
   openSheet("알림", body => {
@@ -1517,7 +1590,7 @@ function hideSplash() {
 }
 setTimeout(hideSplash, 7000);
 // ---------- auto update ----------
-const BUILD = "b19";
+const BUILD = "b20";
 let updShown = false;
 async function hardRefresh() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.update().catch(() => { }); } catch { }
